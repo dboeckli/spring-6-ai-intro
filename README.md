@@ -1,5 +1,13 @@
 # Introduction to Spring AI
 
+[![Maven Build](https://github.com/dboeckli/spring-6-ai-intro/actions/workflows/maven-build.yml/badge.svg)](https://github.com/dboeckli/spring-6-ai-intro/actions/workflows/maven-build.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Quality Gate Status](https://sonarcloud.io/api/project_badges/measure?project=dboeckli_spring-6-ai-intro&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=dboeckli_spring-6-ai-intro)
+[![Coverage](https://sonarcloud.io/api/project_badges/measure?project=dboeckli_spring-6-ai-intro&metric=coverage)](https://sonarcloud.io/summary/new_code?id=dboeckli_spring-6-ai-intro)
+[![Maintainability Rating](https://sonarcloud.io/api/project_badges/measure?project=dboeckli_spring-6-ai-intro&metric=sqale_rating)](https://sonarcloud.io/summary/new_code?id=dboeckli_spring-6-ai-intro)
+[![Reliability Rating](https://sonarcloud.io/api/project_badges/measure?project=dboeckli_spring-6-ai-intro&metric=reliability_rating)](https://sonarcloud.io/summary/new_code?id=dboeckli_spring-6-ai-intro)
+[![Security Rating](https://sonarcloud.io/api/project_badges/measure?project=dboeckli_spring-6-ai-intro&metric=security_rating)](https://sonarcloud.io/summary/new_code?id=dboeckli_spring-6-ai-intro)
+
 This repository contains source code examples for Spring AI.
 This project uses private Docker repositories and GitHub, requiring specific deployment configurations for secure access and management.
 
@@ -164,38 +172,13 @@ Development in an isolated Docker sandbox via [opencode-sandbox-kit](https://cod
 Prerequisites: `sbx` CLI, secrets (`sbx secret set github` + `sbx secret set github-maven`), IntelliJ-MCP registration
 (`sbx mcp add idea --url http://localhost:64615/stream --skip-ssrf-check`).
 
-Start (PowerShell) — multiline, with `--static-mcp idea`, tooling image and a read-only host Maven cache
+Start (PowerShell) — multiline, with `--static-mcp idea,k8s,docker` and a read-only host Maven cache
 (no re-download of cached dependencies):
 
 ```powershell
-sbx run opencode `
-    --kit "git+https://codeberg.org/dboeckli/opencode-sandbox-kit.git#dir=opencode-agent" `
-    --template docker.cloudsmith.io/dboeckli/sbx/sbx-opencode-tooling:latest `
+sbx run docker.io/domboeckli/sbx-opencode:latest `
     --skills=off `
-    --static-mcp idea `
-    . `
-    "$env:USERPROFILE\.kube:ro" `
-    "C:\development\maven-repo:ro"
-```
-
-Other agents (same kit):
-
-```powershell
-# Claude Code
-sbx run claude `
-    --kit "git+https://codeberg.org/dboeckli/opencode-sandbox-kit.git#dir=opencode-agent" `
-    --template docker.cloudsmith.io/dboeckli/sbx/sbx-claude-tooling:latest `
-    --skills=off `
-    --static-mcp idea `
-    . `
-    "C:\development\maven-repo:ro"
-
-# Mammouth Code (template pin lives in the spec image)
-sbx run mammouth `
-    --kit "git+https://codeberg.org/dboeckli/opencode-sandbox-kit.git#dir=mammouth-agent" `
-    --kit-arg imageTag=latest `
-    --skills=off `
-    --static-mcp idea `
+    --static-mcp idea,k8s,docker `
     . `
     "C:\development\maven-repo:ro"
 ```
@@ -203,3 +186,7 @@ sbx run mammouth `
 > **Sandbox quirk:** before every `./mvnw` run `export npm_config_bin_links=false` (Spotless/prettier fails with
 > EPERM in the mount). The read-only `C:\development\maven-repo:ro` mount lets Maven use the host cache.
 
+## Credits
+
+Many thanks to **John Thompson** ([@springframeworkguru](https://github.com/springframeworkguru), [springframework.guru](https://springframework.guru))
+for his excellent Spring Framework / Spring Boot courses on Udemy.
