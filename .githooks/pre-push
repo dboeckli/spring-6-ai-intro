@@ -1,0 +1,75 @@
+#!/bin/sh
+# Guard against (1) pushing directly to master/main and (2) co-authoring /
+# AI-attribution trailers in outgoing commit messages. Enable once per clone:
+#
+#   git config core.hooksPath .githooks
+#
+# Deliberate bypass (discouraged): git push --no-verify
+
+remote_name="$1"
+remote_url="$2"
+
+# 1) No direct pushes to master/main (use a feature branch + pull request).
+# 2) Branch naming: pushed branches must be feature/* (bots: dependabot/*,
+#    renovate/*; exception: apifirst-sb uses 'development').
+# 3) No co-authoring / AI-attribution trailers in outgoing commit messages.
+zero=0000000000000000000000000000000000000000
+while read -r local_ref local_sha remote_ref remote_sha; do
+  case "$remote_ref" in
+    refs/heads/master | refs/heads/main)
+      echo "pre-push: blocked direct push to $remote_ref." >&2
+      echo "          Use a feature branch + pull request." >&2
+      exit 1
+      ;;
+  esac
+
+  # Skip branch deletions.
+  [ "$local_sha" = "$zero" ] && continue
+
+  # 2) Branch naming (refs/heads/* only; tags and deletions are unaffected).
+  #    Allowed: feature/*, dependabot/*, renovate/*. Exception: apifirst-sb
+  #    uses 'development' as default/publish branch.
+  case "$remote_ref" in
+    refs/heads/*)
+      branch="${remote_ref#refs/heads/}"
+      case "$branch" in
+        feature/* | dependabot/* | renovate/*)
+          ;;
+        development)
+          url="$(git remote get-url "$remote_name" 2>/dev/null || printf '%s' "$remote_url")"
+          case "$url" in
+            *apifirst-sb*)
+              ;;
+            *)
+              echo "pre-push: branch '$branch' is only allowed in apifirst-sb." >&2
+              exit 1
+              ;;
+          esac
+          ;;
+        *)
+          echo "pre-push: branch '$branch' does not match the naming rule." >&2
+          echo "          Use 'feature/<short-text>' (bots: dependabot/*, renovate/*)." >&2
+          exit 1
+          ;;
+      esac
+      ;;
+  esac
+
+  # Only inspect the commits actually being pushed (new-branch safe: do NOT
+  # scan the whole history, which may legitimately contain old trailers).
+  if [ "$remote_sha" = "$zero" ]; then
+    commits="$(git rev-list "$local_sha" --not --remotes 2>/dev/null || true)"
+  else
+    commits="$(git rev-list "${remote_sha}..${local_sha}" 2>/dev/null || true)"
+  fi
+  [ -n "$commits" ] || continue
+
+  if printf '%s\n' $commits | git log --no-walk --stdin --format='%B' 2>/dev/null | grep -qiE \
+      '^[[:space:]]*(co-authored-by|co-authored by|assisted-by|assisted by)[[:space:]]*:|generated with .*(claude|opencode|cursor|codex|copilot|chatgpt|aider|gemini|windsurf|zed|gpt)'; then
+    echo "pre-push: blocked - outgoing commit message(s) contain co-authoring/AI attribution." >&2
+    echo "          Rewrite the message(s); the commit-msg hook strips it on new commits." >&2
+    exit 1
+  fi
+done
+
+exit 0
