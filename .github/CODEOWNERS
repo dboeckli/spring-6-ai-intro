@@ -1,0 +1,3 @@
+# Default code owners — used by branch protection (`require_code_owner_review`).
+# Docs: https://docs.github.com/repos/managing-code/codeowners
+* @dboeckli
