@@ -51,6 +51,14 @@ jobs:
         with:
           shfmt-version: 3.15.0
 
+      - name: Set up java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: ${{ env.JAVA_VERSION }}
+          distribution: 'liberica'
+          cache: 'maven'
+          cache-read-only: true
+
       - name: Check version
         run: |
           MAVEN_VERSION=$( mvn help:evaluate -Dexpression=project.version -q -DforceStdout )
@@ -98,8 +106,15 @@ jobs:
       - name: Show Helm version
         run: helm version --short
 
-      - name: Create k8s Kind Cluster
-        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+      - name: Login to Docker Hub and Helm registry
+        env:
+          DOCKER_USER: ${{ vars.DOCKER_USER }}
+          DOCKER_TOKEN: ${{ secrets.DOCKER_ACCESS_TOKEN }}
+        run: |
+          set -euo pipefail
+          echo "$DOCKER_TOKEN" | helm registry login registry-1.docker.io -u "$DOCKER_USER" --password-stdin
+          echo "$DOCKER_TOKEN" | docker login docker.io -u "$DOCKER_USER" --password-stdin
+          echo "$DOCKER_TOKEN" | docker login registry-1.docker.io -u "$DOCKER_USER" --password-stdin
 
       - name: View settings.xml
         run: | 

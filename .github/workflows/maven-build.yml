@@ -39,16 +39,6 @@ jobs:
         with:
           shfmt-version: 3.15.0
 
-      - name: Set up java
-        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
-        with:
-          java-version: ${{ env.JAVA_VERSION }}
-          distribution: 'liberica'
-          cache: 'maven'
-          cache-read-only: true
-          server-id: github # Value of the distributionManagement/repository/id field of the pom.xml.
-          settings-path: ${{ github.workspace }} # location for the settings.xml file
-
       - name: Verify Variables and Secrets
         env:
           DOCKER_USER: ${{ vars.DOCKER_USER }}
@@ -142,125 +132,6 @@ jobs:
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
-      - uses: mfinelli/setup-shfmt@a25fda4c1fe115aec0f85e04126610841bc3141d # v4
-        with:
-          shfmt-version: 3.15.0
-
-      - name: Set up java
-        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
-        with:
-          java-version: ${{ env.JAVA_VERSION }}
-          distribution: 'liberica'
-          cache: 'maven'
-          server-id: github # Value of the distributionManagement/repository/id field of the pom.xml.
-          settings-path: ${{ github.workspace }} # location for the settings.xml file
-
-      - name: Set up Helm
-        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
-        with:
-          version: v4.3.2
-
-      - name: Show Helm version
-        run: helm version --short
-
-      - name: Create k8s Kind Cluster
-        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
-
-      - name: show variables
-        id: show_build_variables
-        shell: bash
-        env:
-          ALLMYVARS: ${{ toJSON(vars) }}
-          ALLMYOUTPUT: ${{ toJSON(needs.setup.outputs) }}
-        run: |
-          echo "### ALLMYVARS: $ALLMYVARS"
-          echo "### ALLMYOUTPUT: $ALLMYOUTPUT"
-
-      - name: Run Maven Build
-        env:
-          GITHUB_ACTOR: ${{ github.actor }}
-          GITHUB_TOKEN: ${{ github.token }}
-          BRANCH_MVN_VERSION: ${{needs.setup.outputs.BRANCH_MVN_VERSION}}
-          BRANCH_NAME: ${{needs.setup.outputs.BRANCH_NAME}}
-          DOCKER_USER: ${{ vars.DOCKER_USER }}
-          DOCKER_TOKEN: ${{ secrets.DOCKER_ACCESS_TOKEN }}
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-        run: |
-          set -o pipefail    # don't hide errors within pipes
-          set -o nounset     # abort on unbound variable
-          set -o errexit     # abort on nonzero exit status
-          
-          # Check if required parameters are set
-          required_params=("GITHUB_ACTOR" "GITHUB_TOKEN" "OPENAI_API_KEY")
-          for param in "${required_params[@]}"; do
-            if [ -z "${!param}" ]; then
-              echo "::error::Required parameter $param is not set"
-              exit 1
-            fi
-          done
-          
-          if [[ "${BRANCH_NAME}" == "master" ||  "${BRANCH_NAME}" == "main" ]]; then
-            echo "::notice:: ### Build of Master. Version: $BRANCH_MVN_VERSION"
-          else
-            echo "::notice:: ### Build of Feature Branch ${BRANCH_NAME}. Version: $BRANCH_MVN_VERSION"
-            mvn -B versions:set -e -DnewVersion="$BRANCH_MVN_VERSION"
-          fi
-          mvn -B -e deploy -s $GITHUB_WORKSPACE/settings.xml
-
-      - name: Upload Test Reports
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure()
-        with:
-          name: failsafe-and-surefire-reports
-          path: |
-            target/failsafe-reports/
-            target/surefire-reports/
-
-      - name: get helm version and namespace
-        id: get_helm_version_and_namespace
-        env:
-          ARTIFACT_ID: ${{needs.setup.outputs.ARTIFACT_ID}}
-        run: |
-          set -o pipefail    # don't hide errors within pipes
-          set -o nounset     # abort on unbound variable
-          set -o errexit     # abort on nonzero exit status 
-          
-          HELM_CHART_VERSION=$(grep 'helm.chart.version' target/helm.properties | cut -d'=' -f2)
-          echo "### helm chart version is: $HELM_CHART_VERSION"
-          echo "HELM_CHART_VERSION=$HELM_CHART_VERSION" >> $GITHUB_OUTPUT
-          
-          YAML_FILE="target/helm-templated/$ARTIFACT_ID-chart/templates/deployment.yaml"
-          if [ -f "$YAML_FILE" ]; then
-            NAMESPACE=$(grep '^\s*namespace:' "$YAML_FILE" | awk '{print $2}' | tr -d '"')
-            if [ -z "$NAMESPACE" ]; then
-              echo "::warning::No namespace found in $YAML_FILE, using default"
-              NAMESPACE="default"
-            fi
-          else
-            echo "::error::File $YAML_FILE not found"
-            exit 1
-          fi
-          echo "### namespace is: $NAMESPACE"
-          echo "NAMESPACE=$NAMESPACE" >> $GITHUB_OUTPUT 
-          
-          echo ":sailboat: Helm Chart Version: $HELM_CHART_VERSION" >> $GITHUB_STEP_SUMMARY
-          echo ":sailboat: Namespace: $NAMESPACE" >> $GITHUB_STEP_SUMMARY
-
-  analyze:
-    runs-on: ubuntu-latest
-    needs: [ setup ]
-
-    permissions:
-      contents: read
-      packages: write
-      id-token: write
-      checks: write
-      pull-requests: write
-      actions: read
-
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
 
@@ -285,13 +156,31 @@ jobs:
       - name: Show Helm version
         run: helm version --short
 
-      - name: Create k8s Kind Cluster
-        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+      - name: Login to Docker Hub and Helm registry
+        env:
+          DOCKER_USER: ${{ vars.DOCKER_USER }}
+          DOCKER_TOKEN: ${{ secrets.DOCKER_ACCESS_TOKEN }}
+        run: |
+          set -euo pipefail
+          echo "$DOCKER_TOKEN" | helm registry login registry-1.docker.io -u "$DOCKER_USER" --password-stdin
+          echo "$DOCKER_TOKEN" | docker login docker.io -u "$DOCKER_USER" --password-stdin
+          echo "$DOCKER_TOKEN" | docker login registry-1.docker.io -u "$DOCKER_USER" --password-stdin
+
+      - name: show variables
+        id: show_build_variables
+        shell: bash
+        env:
+          ALLMYVARS: ${{ toJSON(vars) }}
+          ALLMYOUTPUT: ${{ toJSON(needs.setup.outputs) }}
+        run: |
+          echo "### ALLMYVARS: $ALLMYVARS"
+          echo "### ALLMYOUTPUT: $ALLMYOUTPUT"
 
       - name: Run Maven Build
         env:
           GITHUB_ACTOR: ${{ github.actor }}
           GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
           BRANCH_MVN_VERSION: ${{needs.setup.outputs.BRANCH_MVN_VERSION}}
           BRANCH_NAME: ${{needs.setup.outputs.BRANCH_NAME}}
           DOCKER_USER: ${{ vars.DOCKER_USER }}
@@ -301,7 +190,7 @@ jobs:
           set -o pipefail    # don't hide errors within pipes
           set -o nounset     # abort on unbound variable
           set -o errexit     # abort on nonzero exit status
-
+          
           # Check if required parameters are set
           required_params=("GITHUB_ACTOR" "GITHUB_TOKEN" "OPENAI_API_KEY")
           for param in "${required_params[@]}"; do
@@ -310,14 +199,28 @@ jobs:
               exit 1
             fi
           done
-
+          
           if [[ "${BRANCH_NAME}" == "master" ||  "${BRANCH_NAME}" == "main" ]]; then
             echo "::notice:: ### Build of Master. Version: $BRANCH_MVN_VERSION"
           else
             echo "::notice:: ### Build of Feature Branch ${BRANCH_NAME}. Version: $BRANCH_MVN_VERSION"
             mvn -B versions:set -e -DnewVersion="$BRANCH_MVN_VERSION"
           fi
-          mvn -B -e verify -Dskip.start.stop.springboot=true -Dskip.docker.build=true -Dskip.docker.publish=true -s $GITHUB_WORKSPACE/settings.xml	
+          if [[ "${GITHUB_EVENT_NAME}" == "pull_request" ]]; then
+            echo "::notice:: ### Pull Request: running mvn verify (no deploy/publish)"
+            mvn -B -e verify -s $GITHUB_WORKSPACE/settings.xml
+          else
+            mvn -B -e deploy -s $GITHUB_WORKSPACE/settings.xml
+          fi
+
+      - name: Upload Test Reports
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: failsafe-and-surefire-reports
+          path: |
+            target/failsafe-reports/
+            target/surefire-reports/
 
       - name: Publish Test Results
         uses: EnricoMi/publish-unit-test-result-action@da5b7be67623cd59bbbd1a0ce4f022050a55605f # v2
@@ -328,6 +231,7 @@ jobs:
             ./target/failsafe-reports/TEST-*.xml
 
       - name: analyze
+        if: github.event_name != 'pull_request'
         env:
           GITHUB_ACTOR: ${{ github.actor }}
           GITHUB_TOKEN: ${{ github.token }}
@@ -365,6 +269,36 @@ jobs:
                   -Dsonar.branch.name=${BRANCH_NAME} \
                   -Dsonar.branch.target=master
           fi 
+
+      - name: get helm version and namespace
+        id: get_helm_version_and_namespace
+        env:
+          ARTIFACT_ID: ${{needs.setup.outputs.ARTIFACT_ID}}
+        run: |
+          set -o pipefail    # don't hide errors within pipes
+          set -o nounset     # abort on unbound variable
+          set -o errexit     # abort on nonzero exit status 
+          
+          HELM_CHART_VERSION=$(grep 'helm.chart.version' target/helm.properties | cut -d'=' -f2)
+          echo "### helm chart version is: $HELM_CHART_VERSION"
+          echo "HELM_CHART_VERSION=$HELM_CHART_VERSION" >> $GITHUB_OUTPUT
+          
+          YAML_FILE="target/helm-templated/$ARTIFACT_ID-chart/templates/deployment.yaml"
+          if [ -f "$YAML_FILE" ]; then
+            NAMESPACE=$(grep '^\s*namespace:' "$YAML_FILE" | awk '{print $2}' | tr -d '"')
+            if [ -z "$NAMESPACE" ]; then
+              echo "::warning::No namespace found in $YAML_FILE, using default"
+              NAMESPACE="default"
+            fi
+          else
+            echo "::error::File $YAML_FILE not found"
+            exit 1
+          fi
+          echo "### namespace is: $NAMESPACE"
+          echo "NAMESPACE=$NAMESPACE" >> $GITHUB_OUTPUT 
+          
+          echo ":sailboat: Helm Chart Version: $HELM_CHART_VERSION" >> $GITHUB_STEP_SUMMARY
+          echo ":sailboat: Namespace: $NAMESPACE" >> $GITHUB_STEP_SUMMARY
 
   Trigger-Deploy:
     runs-on: ubuntu-latest

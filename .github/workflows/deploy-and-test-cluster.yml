@@ -63,6 +63,16 @@ jobs:
       - name: Show Helm version
         run: helm version --short
 
+      - name: Login to Docker Hub and Helm registry
+        env:
+          DOCKER_USER: ${{ vars.DOCKER_USER }}
+          DOCKER_TOKEN: ${{ secrets.DOCKER_ACCESS_TOKEN }}
+        run: |
+          set -euo pipefail
+          echo "$DOCKER_TOKEN" | helm registry login registry-1.docker.io -u "$DOCKER_USER" --password-stdin
+          echo "$DOCKER_TOKEN" | docker login docker.io -u "$DOCKER_USER" --password-stdin
+          echo "$DOCKER_TOKEN" | docker login registry-1.docker.io -u "$DOCKER_USER" --password-stdin
+
       - name: Create k8s Kind Cluster
         uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
 
