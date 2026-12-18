@@ -1,7 +1,7 @@
 #!/bin/bash
 
 # Safer Bash scripting options
-# https://web.archive.org/web/20190329060125/https://vaneyckt.io/posts/safer_bash_scripts_with_set_euxo_pipefail/
+# https://web.archive.org/web/20190329060125/https://vaneyckt.io/posts/safer_bash_scripting_with_set_euxo_pipefail/
 set -o pipefail # Don't hide errors within pipes
 set -o nounset  # Abort on unbound variable
 set -o errexit  # Abort on nonzero exit status
@@ -14,7 +14,7 @@ function error_exit {
 
 # Check prerequisites
 command -v git >/dev/null 2>&1 || error_exit "Git is not installed or not in PATH."
-command -v mvn >/dev/null 2>&1 || error_exit "Maven is not installed or not in PATH."
+command -v python3 >/dev/null 2>&1 || error_exit "Python 3 is not installed or not in PATH."
 
 echo 'Will change the version in pom.xml files...'
 
@@ -28,23 +28,79 @@ branch=$(echo "$BRANCH_NAME" | sed 's/[^a-zA-Z0-9]/_/g')
 echo "### Cleaned branch is  $branch"
 echo "BRANCH_NAME=$branch" >>"$GITHUB_OUTPUT"
 
-# Get current Maven project version
-MVN_VERSION=$(mvn help:evaluate -Dexpression=project.version -q -e -DforceStdout 2>&1) || {
-	error_output=$MVN_VERSION
-	error_exit "Failed to evaluate Maven project version. Error: $error_output"
-}
-ARTIFACT_ID=$(mvn help:evaluate -Dexpression=project.artifactId -q -e -DforceStdout 2>&1) || {
-	error_output=$ARTIFACT_ID
-	error_exit "Failed to evaluate Maven artifact ID. Error: $error_output"
-}
-GROUP_ID=$(mvn help:evaluate -Dexpression=project.groupId -q -e -DforceStdout 2>&1) || {
-	error_output=$GROUP_ID
-	error_exit "Failed to evaluate Maven group ID. Error: $error_output"
-}
-ORGANIZATION=$(mvn help:evaluate -Dexpression=project.organization.name -q -e -DforceStdout 2>&1) || {
-	error_output=$ORGANIZATION
-	error_exit "Failed to evaluate ORGANIZATION. Error: $error_output"
-}
+# Read project coordinates directly from pom.xml (no Maven/JVM/network needed)
+POM_VALUES=$(python3 - <<'PY_POM'
+import re
+import sys
+import xml.etree.ElementTree as ET
+
+try:
+    root = ET.parse("pom.xml").getroot()
+except Exception as exc:
+    print(f"failed to parse pom.xml: {exc}", file=sys.stderr)
+    sys.exit(1)
+
+
+def text(el):
+    return (el.text or "").strip()
+
+
+def child(tag):
+    el = root.find(f"{{*}}{tag}")
+    return text(el) if el is not None else ""
+
+
+props = {}
+props_el = root.find("{*}properties")
+if props_el is not None:
+    for el in props_el:
+        props[el.tag.split("}")[-1]] = text(el)
+
+
+def resolve(value):
+    return re.sub(r"\$\{([^}]+)\}", lambda m: props.get(m.group(1), m.group(0)), value)
+
+
+parent = root.find("{*}parent")
+version = resolve(child("version"))
+if not version and parent is not None:
+    pv = parent.find("{*}version")
+    if pv is not None:
+        version = resolve(text(pv))
+groupId = resolve(child("groupId"))
+if not groupId and parent is not None:
+    pg = parent.find("{*}groupId")
+    if pg is not None:
+        groupId = resolve(text(pg))
+artifactId = resolve(child("artifactId"))
+organization = ""
+org_el = root.find("{*}organization")
+if org_el is not None:
+    n = org_el.find("{*}name")
+    if n is not None:
+        organization = resolve(text(n))
+
+if not version:
+    print("pom.xml: missing project version", file=sys.stderr)
+    sys.exit(1)
+if not artifactId:
+    print("pom.xml: missing project artifactId", file=sys.stderr)
+    sys.exit(1)
+if not groupId:
+    print("pom.xml: missing project groupId", file=sys.stderr)
+    sys.exit(1)
+
+print(version)
+print(artifactId)
+print(groupId)
+print(organization)
+PY_POM
+) || error_exit "Failed to read Maven coordinates from pom.xml"
+
+MVN_VERSION=$(printf '%s\n' "$POM_VALUES" | sed -n '1p')
+ARTIFACT_ID=$(printf '%s\n' "$POM_VALUES" | sed -n '2p')
+GROUP_ID=$(printf '%s\n' "$POM_VALUES" | sed -n '3p')
+ORGANIZATION=$(printf '%s\n' "$POM_VALUES" | sed -n '4p')
 
 # Log to GitHub Actions output
 echo "MVN_VERSION=$MVN_VERSION" >>"$GITHUB_OUTPUT"
