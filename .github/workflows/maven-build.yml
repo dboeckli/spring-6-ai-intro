@@ -12,8 +12,8 @@ on:
   pull_request:
     branches: [ "main", "master" ]
   schedule:
-    # weekly build every Monday at 2:00 PM (UTC)
-    - cron: '5 2 * * 1'
+    # weekly build every Monday at 02:06 UTC (off-peak)
+    - cron: '6 2 * * 1'
 jobs:
 
   setup:
